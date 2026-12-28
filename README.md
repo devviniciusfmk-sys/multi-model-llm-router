@@ -2,24 +2,24 @@
 
 [![CI](https://github.com/devviniciusfmk-sys/multi-model-llm-router/actions/workflows/ci.yml/badge.svg)](https://github.com/devviniciusfmk-sys/multi-model-llm-router/actions/workflows/ci.yml)
 
-Dynamic LLM routing layer that selects the best model per request — balancing quality, latency and cost across providers (Claude, GPT, Llama, DeepSeek and others) behind a single OpenAI-compatible API.
+One OpenAI-compatible endpoint that picks a model for each request. It guesses the kind of task from the prompt, sends it to the models set for that task, and tries the next one when a call fails.
 
-> **Note:** a from-scratch reference build of the routing pattern I run in production daily. Provider credentials and internal quotas are not included.
+> **Note:** a small reference build. The default config reaches Claude, GPT, Llama and DeepSeek models through one provider, OpenRouter. You can add other OpenAI-compatible providers in [`config/routers.yaml`](config/routers.yaml).
 
 ## How it works
 
 ```
 Client (OpenAI-compatible) → Router API → classify task → pick model
                                 │
-                                ├── task rules: code / writing / reasoning / cheap
+                                ├── task rules: code / writing / reasoning / bulk
                                 ├── health check per provider (cooldown on 429/5xx)
-                                └── fallback chain: primary → secondary → cheapest
+                                └── fallback chain: the order set in the YAML
 ```
 
-- **Task classification** — keyword + heuristic rules decide the tier (reasoning, code, writing, bulk/cheap).
-- **Provider health** — failing providers enter cooldown and are probed before rejoining the pool.
-- **Fallback chain** — every request has an ordered fallback list; a dead provider never fails a request.
-- **Cost awareness** — bulk tasks route to free/cheap tiers; complex tasks escalate to premium models.
+- **Task classification** — keyword + heuristic rules decide the tier (reasoning, code, writing, bulk).
+- **Provider health** — a provider that fails goes into cooldown, longer after each failure in a row. While it cools down it is tried last.
+- **Fallback chain** — with `model: "auto"`, up to 3 candidates are tried in order. If all of them fail, the client gets an error.
+- **Cost** — controlled only by which models you list for each tier. The router does not measure or limit spending.
 
 ## Stack
 
@@ -39,8 +39,8 @@ curl http://localhost:3000/v1/chat/completions \
   -d '{"model": "auto", "messages": [{"role": "user", "content": "Refactor this SQL..."}]}'
 ```
 
-`model: "auto"` triggers routing; any explicit model name is proxied as-is.
+`model: "auto"` triggers routing; an explicit name such as `openrouter/openai/gpt-4o-mini` goes to that model, with no fallback.
 
 ## Status
 
-Routing core, health/cooldown and fallback chain implemented and covered by unit tests. Provider registry is config-driven (YAML).
+The routing core, cooldown and fallback order work and have 16 unit tests. Cooldown is per provider, not per model, and lives in memory. Streaming responses are not supported.
