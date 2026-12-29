@@ -1,32 +1,40 @@
 # Task-tier -> candidate models, in fallback order.
-# cost_tier: 0 free/cheap | 1 standard | 2 premium
+# Free OpenRouter models verified on 2026-12-29 via https://openrouter.ai/api/v1/models
 providers:
   openrouter:
     name: openrouter
     base_url: https://openrouter.ai/api/v1
     api_key_env: OPENROUTER_API_KEY
-    cost_tier: 1
     models:
-      - anthropic/claude-3.5-sonnet
-      - openai/gpt-4o-mini
-      - meta-llama/llama-3.1-70b-instruct
-      - deepseek/deepseek-chat
+      - z-ai/glm-5.3:free
+      - nvidia/nemotron-3-ultra-550b-a55b:free
+      - prime-intellect/intellect-4:free
+      - particle-ai/particle-1:free
+      - recursive/flint-v1.1:free
+      - google/gemma-4-31b-it:free
+      - nvidia/nemotron-3.5-super-vl:free
+      - nvidia/nemotron-3.5-lightning:free
+      - google/gemma-4-26b-a4b-it:free
+      - liquid/lfm-3-1.7b:free
 
 rules:
   - tier: reasoning
     candidates:
-      - openrouter/anthropic/claude-3.5-sonnet
-      - openrouter/deepseek/deepseek-chat
+      - openrouter/z-ai/glm-5.3:free
+      - openrouter/nvidia/nemotron-3-ultra-550b-a55b:free
+      - openrouter/prime-intellect/intellect-4:free
   - tier: code
     candidates:
-      - openrouter/anthropic/claude-3.5-sonnet
-      - openrouter/meta-llama/llama-3.1-70b-instruct
+      - openrouter/particle-ai/particle-1:free
+      - openrouter/recursive/flint-v1.1:free
+      - openrouter/z-ai/glm-5.3:free
   - tier: writing
     candidates:
-      - openrouter/openai/gpt-4o-mini
-      - openrouter/meta-llama/llama-3.1-70b-instruct
+      - openrouter/google/gemma-4-31b-it:free
+      - openrouter/nvidia/nemotron-3.5-super-vl:free
+      - openrouter/google/gemma-4-26b-a4b-it:free
   - tier: bulk
     candidates:
-      - openrouter/openai/gpt-4o-mini
-      - openrouter/meta-llama/llama-3.1-70b-instruct
-      - openrouter/deepseek/deepseek-chat
+      - openrouter/nvidia/nemotron-3.5-lightning:free
+      - openrouter/google/gemma-4-26b-a4b-it:free
+      - openrouter/liquid/lfm-3-1.7b:free
