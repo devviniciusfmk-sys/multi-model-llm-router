@@ -85,9 +85,17 @@ def _is_content_part(part: object) -> bool:
     return part["type"] != "text" or isinstance(part.get("text"), str)
 
 
-def _is_reply_message(message: object) -> bool:
-    """A reply message has text, a refusal or a tool call, and nothing malformed."""
-    if not isinstance(message, dict):
+# With these reasons a reply may rightly have no text, and the client needs to know why.
+_NO_TEXT_REASONS = ("length", "content_filter")
+
+
+def _is_reply_message(message: object, finish_reason: object = None) -> bool:
+    """An assistant message with nothing malformed, and something to hand back.
+
+    That is text, a refusal or a tool call, or null content that the finish
+    reason explains.
+    """
+    if not isinstance(message, dict) or message.get("role") != "assistant":
         return False
     content = message.get("content")
     refusal = message.get("refusal")
@@ -109,7 +117,9 @@ def _is_reply_message(message: object) -> bool:
         return False
     if function_call is not None and not _is_named_call(function_call):
         return False
-    return has_text or bool(refusal) or bool(tool_calls) or function_call is not None
+    if has_text or refusal or tool_calls or function_call is not None:
+        return True
+    return content is None and finish_reason in _NO_TEXT_REASONS
 
 
 def _is_completion(data: object) -> bool:
@@ -126,7 +136,7 @@ def _is_completion(data: object) -> bool:
         and all(
             isinstance(item, dict)
             and not item.get("error")
-            and _is_reply_message(item.get("message"))
+            and _is_reply_message(item.get("message"), item.get("finish_reason"))
             for item in choices
         )
     )

@@ -29,6 +29,11 @@ BAD_CHOICES = {
     "lab/badargs": _reply(tool_calls=[{"function": {"name": "f", "arguments": 1}}]),
     "lab/badfcall": _reply(function_call={"name": ""}),
     "lab/choiceerr": {**_reply(content=""), "error": {"message": "upstream broke"}},
+    "lab/stopnull": {**_reply(content=None), "finish_reason": "stop"},
+    "lab/userrole": {"message": {"role": "user", "content": "ok"}},
+    "lab/norole": {"message": {"content": "ok"}},
+    "lab/userlength": {"message": {"role": "user", "content": None}, "finish_reason": "length"},
+    "lab/emptypartslength": {**_reply(content=[]), "finish_reason": "length"},
 }
 
 GOOD_CHOICES = {
@@ -41,6 +46,9 @@ GOOD_CHOICES = {
     ),
     "lab/fcall": _reply(content=None, function_call={"name": "f", "arguments": "{}"}),
     "lab/refusal": _reply(content=None, refusal="I cannot help with that."),
+    "lab/length": {**_reply(content=None), "finish_reason": "length"},
+    "lab/filtered": {**_reply(content=None), "finish_reason": "content_filter"},
+    "lab/blanklength": {**_reply(content=""), "finish_reason": "length"},
 }
 
 
@@ -68,7 +76,7 @@ def upstream():
                 ),
                 "lab/blank": (
                     json.dumps({
-                        "choices": [{"message": {"content": "ok"}}],
+                        "choices": [{"message": {"role": "assistant", "content": "ok"}}],
                         "error": None,
                     }).encode(),
                     "application/json",
@@ -76,13 +84,13 @@ def upstream():
                 "lab/obj": (b"{}", "application/json"),
                 "lab/nullchoices": (b'{"choices":null}', "application/json"),
                 "lab/emptychoices": (b'{"choices":[]}', "application/json"),
-                "lab/inf": (b'{"choices":[{"score":Infinity}]}', "application/json"),
+                "lab/inf": (_reply_with_score(b"Infinity"), "application/json"),
                 "lab/depth100": (_reply_at_depth(100), "application/json"),
                 "lab/depth101": (_reply_at_depth(101), "application/json"),
                 "lab/empty": (b"", "application/json"),
                 "lab/list": (b'[{"model":"lab/list"}]', "application/json"),
                 "lab/latin1": (
-                    b'{"choices":[{"message":{"content":"a\xe7"}}]}',
+                    b'{"choices":[{"message":{"role":"assistant","content":"a\xe7"}}]}',
                     "application/json",
                 ),
                 "lab/deep": (
@@ -93,9 +101,12 @@ def upstream():
                     b'{"choices":' + b"[" * 200 + b"]" * 200 + b"}",
                     "application/json",
                 ),
-                "lab/nan": (b'{"choices":[{"score":NaN}]}', "application/json"),
-                "lab/huge": (b'{"choices":[{"score":1e999}]}', "application/json"),
-                "lab/half": (b'{"choices":[{"text":"\\ud800"}]}', "application/json"),
+                "lab/nan": (_reply_with_score(b"NaN"), "application/json"),
+                "lab/huge": (_reply_with_score(b"1e999"), "application/json"),
+                "lab/half": (
+                    b'{"choices":[{"message":{"role":"assistant","content":"\\ud800"}}]}',
+                    "application/json",
+                ),
                 "lab/erronly": (
                     json.dumps({"error": {"message": "nope"}}).encode(),
                     "application/json",
@@ -406,7 +417,15 @@ def _reply_at_depth(levels: int) -> bytes:
     nest = b'"x"'
     for _ in range(levels - 3):
         nest = b'{"a":' + nest + b"}"
-    return b'{"choices":[{"message":{"content":"ok"},"extra":' + nest + b"}]}"
+    return (
+        b'{"choices":[{"message":{"role":"assistant","content":"ok"},"extra":' + nest + b"}]}"
+    )
+
+
+def _reply_with_score(value: bytes) -> bytes:
+    return (
+        b'{"choices":[{"message":{"role":"assistant","content":"ok"},"score":' + value + b"}]}"
+    )
 
 
 def _request_at_depth(levels: int) -> bytes:

@@ -56,7 +56,7 @@ Cooldown lives in memory and only for models named in the config. `GET /health` 
 
 A request outside these limits receives HTTP 400. Provider replies follow the nesting and value rules, but not the size or count limits. A reply that breaks those rules, or that is not a completion, counts as a failed call, so `model: "auto"` tries the next model. An explicit model name receives HTTP 502.
 
-A completion has a non-empty `choices` list, no `error`, and in every choice a `message` object with at least one of: text in `content` (a string, or a list of parts that includes a text part), a `refusal`, `tool_calls`, or `function_call`. A field with the wrong type, such as a numeric `content` or a tool call without a name and string input, makes the whole reply invalid.
+A completion has a non-empty `choices` list, no `error` on the reply or on any choice, and in every choice a `message` object with `role` set to `assistant` and at least one of: text in `content` (a string, even an empty one, or a list of parts that includes a text part), a `refusal`, `tool_calls`, or `function_call`. There is one exception: null `content` with `finish_reason` `length` (token limit reached) or `content_filter` (text withheld) is passed on unchanged with HTTP 200, and `model: "auto"` does not call another model. A field with the wrong type, such as a numeric `content` or a tool call without a name and string input, makes the whole reply invalid.
 
 ## Local tests
 
