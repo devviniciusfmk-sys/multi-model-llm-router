@@ -3,6 +3,7 @@ import pytest
 from app.config import ProviderConfig, RouterConfig, RoutingRule
 from app.proxy import (
     MAX_BODY_BYTES,
+    MAX_JSON_DEPTH,
     ClientError,
     ProviderError,
     api_key_for,
@@ -58,6 +59,11 @@ def test_deeply_nested_json_is_client_error():
     with pytest.raises(ClientError) as caught:
         prepare_payload(raw)
     assert caught.value.status == 400
+
+
+def test_published_limits():
+    assert MAX_BODY_BYTES == 10 * 1_048_576
+    assert MAX_JSON_DEPTH == 100
 
 
 def test_oversized_body_is_client_error():

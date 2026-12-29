@@ -29,7 +29,7 @@ class ClientError(Exception):
 
 # Room for a photo sent as base64, and for nested tool schemas.
 MAX_BODY_BYTES = 10 * 1_048_576
-MAX_JSON_DEPTH = 64
+MAX_JSON_DEPTH = 100
 # Far above real chats and tool schemas. Millions of tiny lists fit in the byte
 # limit and would stall the server while they are parsed.
 MAX_REQUEST_CONTAINERS = 100_000
@@ -60,6 +60,21 @@ def _nested_too_deep(value: object, limit: int = MAX_JSON_DEPTH) -> bool:
             return True
         pending.extend((child, depth + 1) for child in children if isinstance(child, dict | list))
     return False
+
+
+def _is_completion(data: object) -> bool:
+    """A chat reply has at least one choice object and no error.
+
+    An empty object, ``choices: null`` and ``choices: []`` are not completions.
+    """
+    if not isinstance(data, dict) or data.get("error"):
+        return False
+    choices = data.get("choices")
+    return (
+        isinstance(choices, list)
+        and len(choices) > 0
+        and all(isinstance(item, dict) for item in choices)
+    )
 
 
 def _load_sendable_json(text: str) -> object:
@@ -157,10 +172,12 @@ async def forward(provider_cfg, model: str, payload: dict) -> dict:
         data = _load_sendable_json(resp.content.decode("utf-8-sig"))
     except (ValueError, RecursionError) as exc:
         raise ProviderError(provider_cfg.name, 502, "upstream returned invalid JSON") from exc
-    # A 200 that is not an object, or that carries an error, did not succeed.
-    # ``error: null`` is a normal completion and stays a success.
-    if not isinstance(data, dict) or data.get("error"):
-        detail = data.get("error") if isinstance(data, dict) else "upstream returned a non-object body"
+    # A 200 that cannot be handed to the client did not succeed.
+    # ``error: null`` next to a real choice stays a success.
+    if not _is_completion(data):
+        detail = data.get("error") if isinstance(data, dict) and data.get("error") else (
+            "upstream returned no completion"
+        )
         raise ProviderError(provider_cfg.name, 502, str(detail)[:300])
     data["_meta"] = {"provider": provider_cfg.name, "model": model, "latency_ms": round(latency_ms, 1)}
     return data

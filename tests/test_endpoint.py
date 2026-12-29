@@ -34,9 +34,18 @@ def upstream():
                     "application/json",
                 ),
                 "lab/blank": (
-                    json.dumps({"choices": [], "error": None}).encode(),
+                    json.dumps({
+                        "choices": [{"message": {"content": "ok"}}],
+                        "error": None,
+                    }).encode(),
                     "application/json",
                 ),
+                "lab/obj": (b"{}", "application/json"),
+                "lab/nullchoices": (b'{"choices":null}', "application/json"),
+                "lab/emptychoices": (b'{"choices":[]}', "application/json"),
+                "lab/inf": (b'{"choices":[{"score":Infinity}]}', "application/json"),
+                "lab/depth100": (_reply_at_depth(100), "application/json"),
+                "lab/depth101": (_reply_at_depth(101), "application/json"),
                 "lab/empty": (b"", "application/json"),
                 "lab/list": (b'[{"model":"lab/list"}]', "application/json"),
                 "lab/latin1": (
@@ -71,7 +80,10 @@ def upstream():
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({"model": model}).encode())
+            self.wfile.write(json.dumps({
+                "model": model,
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            }).encode())
 
         def log_message(self, *args):
             pass
@@ -195,6 +207,7 @@ def _route(monkeypatch, health, *models: str) -> None:
 @pytest.mark.parametrize("bad", [
     "lab/html", "lab/plain", "lab/null", "lab/num", "lab/cut", "lab/empty", "lab/list",
     "lab/latin1", "lab/deep", "lab/nested", "lab/nan", "lab/huge", "lab/half",
+    "lab/obj", "lab/nullchoices", "lab/emptychoices", "lab/inf",
 ])
 async def test_non_json_success_uses_fallback(client, upstream, monkeypatch, bad):
     health = HealthRegistry()
@@ -238,6 +251,20 @@ async def test_auto_without_messages_is_rejected(client, upstream, body):
     response = await client.post("/v1/chat/completions", json=body)
     assert response.status_code == 400
     assert upstream[1] == []
+
+
+@pytest.mark.parametrize("bad", [
+    "lab/obj", "lab/nullchoices", "lab/emptychoices", "lab/nan", "lab/inf",
+    "lab/latin1", "lab/nested", "lab/huge", "lab/half",
+])
+async def test_explicit_bad_reply_is_bad_gateway(client, upstream, bad):
+    response = await client.post(
+        "/v1/chat/completions",
+        json={"model": f"local/{bad}", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 502
+    assert response.status_code != 500
+    assert upstream[1] == [bad]
 
 
 async def test_null_error_field_stays_success(client, upstream, monkeypatch):
@@ -319,6 +346,57 @@ async def test_too_many_containers_is_rejected_before_parsing(client, upstream, 
     assert response.status_code == 400
     assert "100000" in response.json()["error"]
     assert upstream[1] == []
+
+
+def _reply_at_depth(levels: int) -> bytes:
+    nest = b'"x"'
+    for _ in range(levels - 3):
+        nest = b'{"a":' + nest + b"}"
+    return b'{"choices":[{"message":{"content":"ok"},"extra":' + nest + b"}]}"
+
+
+def _request_at_depth(levels: int) -> bytes:
+    inner = b'"x"'
+    for _ in range(levels - 1):
+        inner = b'{"a":' + inner + b"}"
+    return (
+        b'{"model":"local/lab/ready","messages":[{"role":"user","content":"hi"}],"extra":'
+        + inner
+        + b"}"
+    )
+
+
+@pytest.mark.parametrize(("levels", "status"), [(100, 200), (101, 400)])
+async def test_request_depth_limit(client, upstream, levels, status):
+    response = await _post_raw(client, _request_at_depth(levels))
+    assert response.status_code == status
+    if status == 400:
+        assert upstream[1] == []
+
+
+async def test_provider_reply_at_depth_limit_is_success(client, upstream, monkeypatch):
+    health = HealthRegistry()
+    _route(monkeypatch, health, "lab/depth100")
+    response = await client.post(
+        "/v1/chat/completions",
+        json={"model": "auto", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 200
+    assert upstream[1] == ["lab/depth100"]
+    assert health.get("local/lab/depth100").consecutive_failures == 0
+
+
+async def test_provider_reply_past_depth_limit_tries_the_next(client, upstream, monkeypatch):
+    health = HealthRegistry()
+    _route(monkeypatch, health, "lab/depth101", "lab/ready")
+    response = await client.post(
+        "/v1/chat/completions",
+        json={"model": "auto", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 200
+    assert response.json()["_meta"]["model"] == "lab/ready"
+    assert upstream[1] == ["lab/depth101", "lab/ready"]
+    assert health.get("local/lab/depth101").consecutive_failures == 1
 
 
 async def test_brackets_inside_text_do_not_count(client):
