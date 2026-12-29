@@ -47,6 +47,12 @@ async def chat_completions(request: Request) -> JSONResponse:
         if provider not in config.providers:
             return JSONResponse({"error": "Unknown provider."}, status_code=404)
 
+    if requested_model == "auto" and not payload.get("messages"):
+        return JSONResponse(
+            {"error": "messages is required when model is auto."},
+            status_code=400,
+        )
+
     prompt = user_prompt(payload.get("messages"))
 
     decision = router.resolve(prompt, requested_model)

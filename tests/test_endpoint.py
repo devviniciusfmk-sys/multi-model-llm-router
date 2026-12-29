@@ -37,6 +37,12 @@ def upstream():
                     json.dumps({"choices": [], "error": None}).encode(),
                     "application/json",
                 ),
+                "lab/empty": (b"", "application/json"),
+                "lab/list": (b'[{"model":"lab/list"}]', "application/json"),
+                "lab/erronly": (
+                    json.dumps({"error": {"message": "nope"}}).encode(),
+                    "application/json",
+                ),
             }
             if model in odd:
                 body, content_type = odd[model]
@@ -85,7 +91,10 @@ async def client(upstream, monkeypatch):
 
 async def test_same_provider_sibling_remains_available(client, upstream):
     for _ in range(2):
-        response = await client.post("/v1/chat/completions", json={"model": "auto"})
+        response = await client.post(
+            "/v1/chat/completions",
+            json={"model": "auto", "messages": [{"role": "user", "content": "hi"}]},
+        )
         assert response.status_code == 200
         assert response.json()["_meta"]["model"] == "lab/ready"
     assert upstream[1] == ["lab/busy", "lab/ready", "lab/ready"]
@@ -101,7 +110,7 @@ async def test_stream_rejected_before_contacting_provider(client, upstream):
 async def test_null_stream_reaches_provider(client, upstream):
     response = await client.post(
         "/v1/chat/completions",
-        content=b'{"model":"auto","stream":null}',
+        content=b'{"model":"auto","stream":null,"messages":[{"role":"user","content":"hi"}]}',
         headers={"content-type": "application/json"},
     )
     assert response.status_code == 200
@@ -168,7 +177,9 @@ def _route(monkeypatch, health, *models: str) -> None:
     monkeypatch.setattr(main, "router", Router(config, health))
 
 
-@pytest.mark.parametrize("bad", ["lab/html", "lab/plain", "lab/null", "lab/num", "lab/cut"])
+@pytest.mark.parametrize("bad", [
+    "lab/html", "lab/plain", "lab/null", "lab/num", "lab/cut", "lab/empty", "lab/list",
+])
 async def test_non_json_success_uses_fallback(client, upstream, monkeypatch, bad):
     health = HealthRegistry()
     _route(monkeypatch, health, bad, "lab/ready")
@@ -192,6 +203,25 @@ async def test_error_field_on_success_uses_fallback(client, upstream, monkeypatc
     assert response.status_code == 200
     assert upstream[1] == ["lab/err", "lab/ready"]
     assert health.get("local/lab/err").consecutive_failures == 1
+
+
+async def test_error_object_without_choices_uses_fallback(client, upstream, monkeypatch):
+    health = HealthRegistry()
+    _route(monkeypatch, health, "lab/erronly", "lab/ready")
+    response = await client.post(
+        "/v1/chat/completions",
+        json={"model": "auto", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 200
+    assert upstream[1] == ["lab/erronly", "lab/ready"]
+    assert health.get("local/lab/erronly").consecutive_failures == 1
+
+
+@pytest.mark.parametrize("body", [{"model": "auto"}, {"model": "auto", "messages": []}])
+async def test_auto_without_messages_is_rejected(client, upstream, body):
+    response = await client.post("/v1/chat/completions", json=body)
+    assert response.status_code == 400
+    assert upstream[1] == []
 
 
 async def test_null_error_field_stays_success(client, upstream, monkeypatch):
