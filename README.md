@@ -27,6 +27,8 @@ Python · FastAPI · httpx · Pydantic · pytest
 
 ## Run locally
 
+Requires Python 3.11 or newer.
+
 ```bash
 pip install -r requirements.txt
 export OPENROUTER_API_KEY=your-key   # or any OpenAI-compatible endpoints
@@ -52,7 +54,9 @@ Cooldown lives in memory and only for models named in the config. `GET /health` 
 - Objects and lists can be nested up to 100 levels, in requests and in provider replies.
 - The body must be UTF-8. `NaN`, `Infinity`, numbers too large to represent (such as `1e999`) and unpaired surrogates (such as `\ud800`) are not accepted.
 
-A request outside these limits receives HTTP 400. Provider replies follow the nesting and value rules, but not the size or count limits. A reply that breaks those rules, or that is not a completion (an empty object, `choices` null, or `choices` empty), counts as a failed call, so `model: "auto"` tries the next model. An explicit model name receives HTTP 502.
+A request outside these limits receives HTTP 400. Provider replies follow the nesting and value rules, but not the size or count limits. A reply that breaks those rules, or that is not a completion, counts as a failed call, so `model: "auto"` tries the next model. An explicit model name receives HTTP 502.
+
+A completion has a non-empty `choices` list, no `error`, and in every choice a `message` object with at least one of: text in `content` (a string, or a list of parts that includes a text part), a `refusal`, `tool_calls`, or `function_call`. A field with the wrong type, such as a numeric `content` or a tool call without a name and string input, makes the whole reply invalid.
 
 ## Local tests
 

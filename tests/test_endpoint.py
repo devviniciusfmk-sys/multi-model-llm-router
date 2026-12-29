@@ -11,6 +11,39 @@ from app.health import HealthRegistry
 from app.router import Router
 
 
+def _reply(**message) -> dict:
+    return {"message": {"role": "assistant", **message}}
+
+
+_CALL = {"id": "call_1", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+
+BAD_CHOICES = {
+    "lab/nomessage": {},
+    "lab/msglist": {"message": ["sample"]},
+    "lab/number": _reply(content=37),
+    "lab/roleonly": _reply(),
+    "lab/nullcontent": _reply(content=None, tool_calls=[]),
+    "lab/badparts": _reply(content=["sample"]),
+    "lab/notextparts": _reply(content=[]),
+    "lab/badtool": _reply(content=None, tool_calls=[{}]),
+    "lab/badargs": _reply(tool_calls=[{"function": {"name": "f", "arguments": 1}}]),
+    "lab/badfcall": _reply(function_call={"name": ""}),
+    "lab/choiceerr": {**_reply(content=""), "error": {"message": "upstream broke"}},
+}
+
+GOOD_CHOICES = {
+    "lab/blanktext": _reply(content=""),
+    "lab/parts": _reply(content=[{"type": "text", "text": "ok"}]),
+    "lab/tool": _reply(content=None, tool_calls=[_CALL]),
+    "lab/toolonly": _reply(tool_calls=[_CALL]),
+    "lab/customtool": _reply(
+        tool_calls=[{"id": "c", "type": "custom", "custom": {"name": "f", "input": "x"}}]
+    ),
+    "lab/fcall": _reply(content=None, function_call={"name": "f", "arguments": "{}"}),
+    "lab/refusal": _reply(content=None, refusal="I cannot help with that."),
+}
+
+
 @pytest.fixture
 def upstream():
     calls = []
@@ -68,6 +101,10 @@ def upstream():
                     "application/json",
                 ),
             }
+            odd.update({
+                name: (json.dumps({"choices": [choice]}).encode(), "application/json")
+                for name, choice in {**BAD_CHOICES, **GOOD_CHOICES}.items()
+            })
             if model in odd:
                 body, content_type = odd[model]
                 self.send_response(200)
@@ -207,7 +244,7 @@ def _route(monkeypatch, health, *models: str) -> None:
 @pytest.mark.parametrize("bad", [
     "lab/html", "lab/plain", "lab/null", "lab/num", "lab/cut", "lab/empty", "lab/list",
     "lab/latin1", "lab/deep", "lab/nested", "lab/nan", "lab/huge", "lab/half",
-    "lab/obj", "lab/nullchoices", "lab/emptychoices", "lab/inf",
+    "lab/obj", "lab/nullchoices", "lab/emptychoices", "lab/inf", *BAD_CHOICES,
 ])
 async def test_non_json_success_uses_fallback(client, upstream, monkeypatch, bad):
     health = HealthRegistry()
@@ -218,6 +255,7 @@ async def test_non_json_success_uses_fallback(client, upstream, monkeypatch, bad
     )
     assert response.status_code == 200
     assert response.json()["_meta"]["model"] == "lab/ready"
+    assert response.json()["choices"][0]["message"]["content"] == "ok"
     assert upstream[1] == [bad, "lab/ready"]
     assert health.get(f"local/{bad}").consecutive_failures == 1
 
@@ -255,7 +293,7 @@ async def test_auto_without_messages_is_rejected(client, upstream, body):
 
 @pytest.mark.parametrize("bad", [
     "lab/obj", "lab/nullchoices", "lab/emptychoices", "lab/nan", "lab/inf",
-    "lab/latin1", "lab/nested", "lab/huge", "lab/half",
+    "lab/latin1", "lab/nested", "lab/huge", "lab/half", *BAD_CHOICES,
 ])
 async def test_explicit_bad_reply_is_bad_gateway(client, upstream, bad):
     response = await client.post(
@@ -265,6 +303,22 @@ async def test_explicit_bad_reply_is_bad_gateway(client, upstream, bad):
     assert response.status_code == 502
     assert response.status_code != 500
     assert upstream[1] == [bad]
+
+
+async def test_valid_reply_formats_reach_the_client(client, upstream, monkeypatch):
+    for requested in ("explicit", "auto"):
+        for name, choice in GOOD_CHOICES.items():
+            health = HealthRegistry()
+            _route(monkeypatch, health, name, "lab/ready")
+            upstream[1].clear()
+            response = await client.post("/v1/chat/completions", json={
+                "model": f"local/{name}" if requested == "explicit" else "auto",
+                "messages": [{"role": "user", "content": "hi"}],
+            })
+            assert response.status_code == 200, (requested, name)
+            assert response.json()["choices"] == [choice], (requested, name)
+            assert upstream[1] == [name], (requested, name)
+            assert health.get(f"local/{name}").consecutive_failures == 0
 
 
 async def test_null_error_field_stays_success(client, upstream, monkeypatch):

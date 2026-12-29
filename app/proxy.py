@@ -62,8 +62,58 @@ def _nested_too_deep(value: object, limit: int = MAX_JSON_DEPTH) -> bool:
     return False
 
 
+def _is_named_call(call: object, input_key: str = "arguments") -> bool:
+    return (
+        isinstance(call, dict)
+        and isinstance(call.get("name"), str)
+        and bool(call["name"])
+        and isinstance(call.get(input_key), str)
+    )
+
+
+def _is_tool_call(item: object) -> bool:
+    if not isinstance(item, dict):
+        return False
+    if item.get("type") == "custom":
+        return _is_named_call(item.get("custom"), "input")
+    return _is_named_call(item.get("function"))
+
+
+def _is_content_part(part: object) -> bool:
+    if not isinstance(part, dict) or not isinstance(part.get("type"), str):
+        return False
+    return part["type"] != "text" or isinstance(part.get("text"), str)
+
+
+def _is_reply_message(message: object) -> bool:
+    """A reply message has text, a refusal or a tool call, and nothing malformed."""
+    if not isinstance(message, dict):
+        return False
+    content = message.get("content")
+    refusal = message.get("refusal")
+    tool_calls = message.get("tool_calls")
+    function_call = message.get("function_call")
+
+    has_text = isinstance(content, str)
+    if isinstance(content, list):
+        if not all(_is_content_part(part) for part in content):
+            return False
+        has_text = any(part["type"] == "text" for part in content)
+    elif content is not None and not has_text:
+        return False
+    if refusal is not None and not isinstance(refusal, str):
+        return False
+    if tool_calls is not None and not (
+        isinstance(tool_calls, list) and all(_is_tool_call(item) for item in tool_calls)
+    ):
+        return False
+    if function_call is not None and not _is_named_call(function_call):
+        return False
+    return has_text or bool(refusal) or bool(tool_calls) or function_call is not None
+
+
 def _is_completion(data: object) -> bool:
-    """A chat reply has at least one choice object and no error.
+    """A chat reply has choices that each carry a usable message, and no error.
 
     An empty object, ``choices: null`` and ``choices: []`` are not completions.
     """
@@ -73,7 +123,12 @@ def _is_completion(data: object) -> bool:
     return (
         isinstance(choices, list)
         and len(choices) > 0
-        and all(isinstance(item, dict) for item in choices)
+        and all(
+            isinstance(item, dict)
+            and not item.get("error")
+            and _is_reply_message(item.get("message"))
+            for item in choices
+        )
     )
 
 
