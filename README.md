@@ -12,12 +12,12 @@ One OpenAI-compatible endpoint that picks a model for each request. It guesses t
 Client (OpenAI-compatible) → Router API → classify task → pick model
                                 │
                                 ├── task rules: code / writing / reasoning / bulk
-                                ├── health check per provider (cooldown on 429/5xx)
+                                ├── cooldown per provider/model pair
                                 └── fallback chain: the order set in the YAML
 ```
 
 - **Task classification** — keyword + heuristic rules decide the tier (reasoning, code, writing, bulk).
-- **Provider health** — a provider that fails goes into cooldown, longer after each failure in a row. While it cools down it is tried last.
+- **Model health** — a failed provider/model pair moves to the end of the automatic fallback chain. Repeated failures extend its cooldown. Other models on the same provider keep their own health state.
 - **Fallback chain** — with `model: "auto"`, up to 3 candidates are tried in order. If all of them fail, the client gets an error.
 - **Cost** — controlled only by which models you list for each tier. The router does not measure or limit spending.
 
@@ -43,4 +43,15 @@ curl http://localhost:3000/v1/chat/completions \
 
 ## Status
 
-The routing core, cooldown and fallback order work and have 16 unit tests. Cooldown is per provider, not per model, and lives in memory. Streaming responses are not supported.
+Cooldown lives in memory. `GET /health` lists observed provider/model pairs under `providers`. Requests with `stream: true` receive HTTP 400 before any upstream call. Omit `stream` or send `false` for a JSON completion. If the final attempt times out, the router returns HTTP 504.
+
+## Local tests
+
+The endpoint tests start a fake HTTP provider on loopback and use a dummy key. To run the suite:
+
+```bash
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -q
+```
+
+To run the API against a local OpenAI-compatible provider, set `ROUTER_CONFIG` to the path of a YAML file using the same structure as `config/routers.yaml`. Set its provider's `base_url` to your local server's API base and supply a dummy value for its `api_key_env` variable before starting Uvicorn.

@@ -27,8 +27,13 @@ async def forward(provider_cfg, model: str, payload: dict) -> dict:
     body = {**payload, "model": model}
     headers = {"Authorization": f"Bearer {api_key_for(provider_cfg)}"}
     start = time.monotonic()
-    async with httpx.AsyncClient(timeout=provider_cfg.timeout_s) as client:
-        resp = await client.post(url, json=body, headers=headers)
+    try:
+        async with httpx.AsyncClient(timeout=provider_cfg.timeout_s) as client:
+            resp = await client.post(url, json=body, headers=headers)
+    except httpx.TimeoutException as exc:
+        raise ProviderError(provider_cfg.name, 504, "upstream timed out") from exc
+    except httpx.RequestError as exc:
+        raise ProviderError(provider_cfg.name, 502, "upstream connection failed") from exc
     latency_ms = (time.monotonic() - start) * 1000
     if resp.status_code >= 400:
         raise ProviderError(provider_cfg.name, resp.status_code, resp.text[:300])

@@ -34,6 +34,17 @@ async def health_check() -> dict:
 async def chat_completions(request: Request) -> JSONResponse:
     payload = await request.json()
     requested_model = payload.get("model", "auto")
+    if payload.get("stream", False) is not False:
+        return JSONResponse({"error": "Streaming is unsupported. Set stream to false."}, status_code=400)
+    if requested_model != "auto":
+        if not isinstance(requested_model, str):
+            return JSONResponse({"error": "Expected model as provider/model or auto."}, status_code=400)
+        provider, _, model = requested_model.partition("/")
+        if not provider or not model:
+            return JSONResponse({"error": "Expected model as provider/model or auto."}, status_code=400)
+        if provider not in config.providers:
+            return JSONResponse({"error": "Unknown provider."}, status_code=404)
+
     prompt = next(
         (m.get("content", "") for m in reversed(payload.get("messages", []))
          if m.get("role") == "user"),
@@ -52,15 +63,15 @@ async def chat_completions(request: Request) -> JSONResponse:
             continue
         try:
             result = await forward(provider_cfg, model, payload)
-            health.record_success(provider_name, result["_meta"]["latency_ms"])
+            health.record_success(candidate, result["_meta"]["latency_ms"])
             return JSONResponse(result)
         except ProviderError as exc:
-            health.record_failure(provider_name)
+            health.record_failure(candidate)
             last_error = exc
             continue
 
     status = last_error.status if last_error else 503
     return JSONResponse(
         {"error": "all candidates failed", "last": str(last_error), "tier": decision.tier},
-        status_code=status if status < 500 else 502,
+        status_code=status if status < 500 or status == 504 else 502,
     )

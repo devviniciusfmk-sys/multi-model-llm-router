@@ -30,8 +30,8 @@ def test_backoff_grows_with_consecutive_failures():
     assert h.get("a").consecutive_failures == 2
 
 
-def test_available_providers_filters_cooling_down():
+def test_available_candidates_filters_cooling_down():
     h = HealthRegistry(cooldown_s=120)
     h.record_success("good", 100.0)
     h.record_failure("bad")
-    assert h.available_providers() == ["good"]
+    assert h.available_candidates() == ["good"]

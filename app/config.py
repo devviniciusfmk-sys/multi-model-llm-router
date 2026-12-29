@@ -14,7 +14,6 @@ class ProviderConfig(BaseModel):
     base_url: str
     api_key_env: str
     models: list[str] = Field(default_factory=list)
-    cost_tier: int = 1          # 0 = free/cheap, 3 = premium
     timeout_s: float = 60.0
 
 
