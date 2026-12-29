@@ -45,6 +45,14 @@ curl http://localhost:3000/v1/chat/completions \
 
 Cooldown lives in memory and only for models named in the config. `GET /health` lists observed provider/model pairs under `providers`. Requests with `stream: true` receive HTTP 400 before any upstream call. Omit `stream`, send `false`, or send `null` for a JSON completion. A body that is not a JSON object receives HTTP 400. If the final attempt times out, the router returns HTTP 504.
 
+### Limits
+
+- A request body can be up to 10 MiB (10,485,760 bytes), enough for a photo sent as base64.
+- Objects and lists can be nested up to 64 levels, in requests and in provider replies.
+- The body must be UTF-8. `NaN`, `Infinity`, numbers too large to represent (such as `1e999`) and unpaired surrogates (such as `\ud800`) are not accepted.
+
+A request outside these limits receives HTTP 400. A provider reply outside them counts as a failed call, so `model: "auto"` tries the next model.
+
 ## Local tests
 
 The endpoint tests start a fake HTTP provider on loopback and use a dummy key. To run the suite:

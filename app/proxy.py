@@ -26,33 +26,39 @@ class ClientError(Exception):
         super().__init__(detail)
 
 
-# A chat body larger or deeper than this is refused before parsing can blow the stack.
-MAX_BODY_BYTES = 1_048_576
-MAX_JSON_DEPTH = 32
+# Room for a photo sent as base64, and for nested tool schemas.
+MAX_BODY_BYTES = 10 * 1_048_576
+MAX_JSON_DEPTH = 64
 
 
-def _nested_too_deep(text: str, limit: int = MAX_JSON_DEPTH) -> bool:
-    depth = 0
-    in_string = False
-    escaped = False
-    for char in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
+def _nested_too_deep(value: object, limit: int = MAX_JSON_DEPTH) -> bool:
+    pending = [(value, 1)]
+    while pending:
+        node, depth = pending.pop()
+        if isinstance(node, dict):
+            children = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
             continue
-        if char == '"':
-            in_string = True
-        elif char in "{[":
-            depth += 1
-            if depth > limit:
-                return True
-        elif char in "}]":
-            depth -= 1
+        if depth > limit:
+            return True
+        pending.extend((child, depth + 1) for child in children)
     return False
+
+
+def _load_sendable_json(text: str) -> object:
+    """Parse JSON that this router can also write out again.
+
+    Python's parser accepts NaN, Infinity, numbers such as 1e999 and half of a
+    surrogate pair, none of which can be sent on. Raises ValueError for those
+    and for invalid JSON, and RecursionError for JSON nested past the limit.
+    """
+    value = json.loads(text)
+    if _nested_too_deep(value):
+        raise RecursionError("JSON is nested too deeply")
+    json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return value
 
 
 def prepare_payload(raw: bytes) -> dict:
@@ -60,23 +66,23 @@ def prepare_payload(raw: bytes) -> dict:
 
     ``stream: null`` is the same as leaving stream out. Any other value
     except false is refused, because this router only returns one JSON body.
-    Bytes that are not UTF-8, and JSON that is too large or too deep, are
-    a client error rather than a server failure.
+    Bytes that are not UTF-8, values that cannot be sent on, and JSON that is
+    too large or too deep, are a client error rather than a server failure.
     """
     if len(raw) > MAX_BODY_BYTES:
-        raise ClientError("Request body is too large.")
+        raise ClientError(f"Request body is too large (limit: {MAX_BODY_BYTES} bytes).")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ClientError("Request body must be UTF-8 JSON.") from exc
-    if _nested_too_deep(text):
-        raise ClientError("Request JSON is nested too deeply.")
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ClientError("Request body must be a JSON object.") from exc
+        payload = _load_sendable_json(text)
     except RecursionError as exc:
-        raise ClientError("Request JSON is nested too deeply.") from exc
+        raise ClientError(
+            f"Request JSON is nested too deeply (limit: {MAX_JSON_DEPTH} levels)."
+        ) from exc
+    except ValueError as exc:
+        raise ClientError("Request body must be a valid JSON object.") from exc
     if not isinstance(payload, dict):
         raise ClientError("Request body must be a JSON object.")
     if "messages" in payload:
@@ -129,8 +135,8 @@ async def forward(provider_cfg, model: str, payload: dict) -> dict:
     if resp.status_code >= 400:
         raise ProviderError(provider_cfg.name, resp.status_code, resp.text[:300])
     try:
-        data = resp.json()
-    except json.JSONDecodeError as exc:
+        data = _load_sendable_json(resp.content.decode("utf-8-sig"))
+    except (ValueError, RecursionError) as exc:
         raise ProviderError(provider_cfg.name, 502, "upstream returned invalid JSON") from exc
     # A 200 that is not an object, or that carries an error, did not succeed.
     # ``error: null`` is a normal completion and stays a success.

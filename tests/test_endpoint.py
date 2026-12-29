@@ -39,6 +39,21 @@ def upstream():
                 ),
                 "lab/empty": (b"", "application/json"),
                 "lab/list": (b'[{"model":"lab/list"}]', "application/json"),
+                "lab/latin1": (
+                    b'{"choices":[{"message":{"content":"a\xe7"}}]}',
+                    "application/json",
+                ),
+                "lab/deep": (
+                    b'{"choices":' + b"[" * 100_000 + b"]" * 100_000 + b"}",
+                    "application/json",
+                ),
+                "lab/nested": (
+                    b'{"choices":' + b"[" * 200 + b"]" * 200 + b"}",
+                    "application/json",
+                ),
+                "lab/nan": (b'{"choices":[{"score":NaN}]}', "application/json"),
+                "lab/huge": (b'{"choices":[{"score":1e999}]}', "application/json"),
+                "lab/half": (b'{"choices":[{"text":"\\ud800"}]}', "application/json"),
                 "lab/erronly": (
                     json.dumps({"error": {"message": "nope"}}).encode(),
                     "application/json",
@@ -179,6 +194,7 @@ def _route(monkeypatch, health, *models: str) -> None:
 
 @pytest.mark.parametrize("bad", [
     "lab/html", "lab/plain", "lab/null", "lab/num", "lab/cut", "lab/empty", "lab/list",
+    "lab/latin1", "lab/deep", "lab/nested", "lab/nan", "lab/huge", "lab/half",
 ])
 async def test_non_json_success_uses_fallback(client, upstream, monkeypatch, bad):
     health = HealthRegistry()
@@ -234,3 +250,40 @@ async def test_null_error_field_stays_success(client, upstream, monkeypatch):
     assert response.status_code == 200
     assert upstream[1] == ["lab/blank"]
     assert health.get("local/lab/blank").consecutive_failures == 0
+
+
+@pytest.mark.parametrize("value", [
+    b"NaN", b"Infinity", b"-Infinity", b"1e999", b'"\\ud800"', b"9" * 5000,
+], ids=["nan", "inf", "neg-inf", "overflow", "half-character", "huge-integer"])
+@pytest.mark.parametrize("model", [b"auto", b"local/lab/ready"])
+async def test_unsendable_value_is_client_error(client, upstream, model, value):
+    body = (b'{"model":"' + model + b'","temperature":' + value
+            + b',"messages":[{"role":"user","content":"hi"}]}')
+    response = await client.post(
+        "/v1/chat/completions", content=body, headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 400
+    assert upstream[1] == []
+
+
+async def test_photo_sized_request_is_accepted(client):
+    image = "data:image/jpeg;base64," + "a" * 2_000_000
+    response = await client.post("/v1/chat/completions", json={
+        "model": "local/lab/ready",
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": image}},
+        ]}],
+    })
+    assert response.status_code == 200
+
+
+async def test_nested_tool_schema_is_accepted(client):
+    schema: dict = {"type": "string"}
+    for _ in range(14):
+        schema = {"type": "object", "properties": {"child": schema}}
+    response = await client.post("/v1/chat/completions", json={
+        "model": "local/lab/ready",
+        "messages": [{"role": "user", "content": "hi"}],
+        "tools": [{"type": "function", "function": {"name": "f", "parameters": schema}}],
+    })
+    assert response.status_code == 200
