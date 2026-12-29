@@ -26,16 +26,57 @@ class ClientError(Exception):
         super().__init__(detail)
 
 
+# A chat body larger or deeper than this is refused before parsing can blow the stack.
+MAX_BODY_BYTES = 1_048_576
+MAX_JSON_DEPTH = 32
+
+
+def _nested_too_deep(text: str, limit: int = MAX_JSON_DEPTH) -> bool:
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "{[":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in "}]":
+            depth -= 1
+    return False
+
+
 def prepare_payload(raw: bytes) -> dict:
     """Turn the raw body into a chat payload, or raise ClientError.
 
     ``stream: null`` is the same as leaving stream out. Any other value
     except false is refused, because this router only returns one JSON body.
+    Bytes that are not UTF-8, and JSON that is too large or too deep, are
+    a client error rather than a server failure.
     """
+    if len(raw) > MAX_BODY_BYTES:
+        raise ClientError("Request body is too large.")
     try:
-        payload = json.loads(raw)
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ClientError("Request body must be UTF-8 JSON.") from exc
+    if _nested_too_deep(text):
+        raise ClientError("Request JSON is nested too deeply.")
+    try:
+        payload = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ClientError("Request body must be a JSON object.") from exc
+    except RecursionError as exc:
+        raise ClientError("Request JSON is nested too deeply.") from exc
     if not isinstance(payload, dict):
         raise ClientError("Request body must be a JSON object.")
     if "messages" in payload:
@@ -87,6 +128,14 @@ async def forward(provider_cfg, model: str, payload: dict) -> dict:
     latency_ms = (time.monotonic() - start) * 1000
     if resp.status_code >= 400:
         raise ProviderError(provider_cfg.name, resp.status_code, resp.text[:300])
-    data = resp.json()
+    try:
+        data = resp.json()
+    except json.JSONDecodeError as exc:
+        raise ProviderError(provider_cfg.name, 502, "upstream returned invalid JSON") from exc
+    # A 200 that is not an object, or that carries an error, did not succeed.
+    # ``error: null`` is a normal completion and stays a success.
+    if not isinstance(data, dict) or data.get("error"):
+        detail = data.get("error") if isinstance(data, dict) else "upstream returned a non-object body"
+        raise ProviderError(provider_cfg.name, 502, str(detail)[:300])
     data["_meta"] = {"provider": provider_cfg.name, "model": model, "latency_ms": round(latency_ms, 1)}
     return data

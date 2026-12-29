@@ -23,6 +23,29 @@ def upstream():
             if model == "lab/slow":
                 threading.Event().wait(0.5)
                 return
+            odd = {
+                "lab/html": (b"<html>nope</html>", "text/html"),
+                "lab/plain": (b"ok", "text/plain"),
+                "lab/null": (b"null", "application/json"),
+                "lab/num": (b"4", "application/json"),
+                "lab/cut": (b'{"choices":', "application/json"),
+                "lab/err": (
+                    json.dumps({"choices": None, "error": {"message": "bad"}}).encode(),
+                    "application/json",
+                ),
+                "lab/blank": (
+                    json.dumps({"choices": [], "error": None}).encode(),
+                    "application/json",
+                ),
+            }
+            if model in odd:
+                body, content_type = odd[model]
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             status = {"lab/busy": 429, "lab/missing": 404}.get(model, 200)
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -111,3 +134,73 @@ async def test_invented_models_do_not_grow_health(client):
 async def test_model_errors(client, model, status):
     response = await client.post("/v1/chat/completions", json={"model": model})
     assert response.status_code == status
+
+
+async def test_multipart_auto_does_not_crash(client, upstream):
+    response = await client.post("/v1/chat/completions", json={
+        "model": "auto",
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "hello there"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,aaaa"}},
+        ]}],
+    })
+    assert response.status_code == 200
+    assert response.json()["_meta"]["model"] == "lab/ready"
+
+
+@pytest.mark.parametrize("content", [1, True])
+async def test_non_text_content_with_auto_does_not_crash(client, content):
+    response = await client.post("/v1/chat/completions", json={
+        "model": "auto",
+        "messages": [{"role": "user", "content": content}],
+    })
+    assert response.status_code == 200
+
+
+def _route(monkeypatch, health, *models: str) -> None:
+    port_provider = main.config.providers["local"]
+    config = RouterConfig(
+        providers={"local": port_provider},
+        rules=[RoutingRule(tier="writing", candidates=[f"local/{name}" for name in models])],
+    )
+    monkeypatch.setattr(main, "config", config)
+    monkeypatch.setattr(main, "health", health)
+    monkeypatch.setattr(main, "router", Router(config, health))
+
+
+@pytest.mark.parametrize("bad", ["lab/html", "lab/plain", "lab/null", "lab/num", "lab/cut"])
+async def test_non_json_success_uses_fallback(client, upstream, monkeypatch, bad):
+    health = HealthRegistry()
+    _route(monkeypatch, health, bad, "lab/ready")
+    response = await client.post(
+        "/v1/chat/completions",
+        json={"model": "auto", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 200
+    assert response.json()["_meta"]["model"] == "lab/ready"
+    assert upstream[1] == [bad, "lab/ready"]
+    assert health.get(f"local/{bad}").consecutive_failures == 1
+
+
+async def test_error_field_on_success_uses_fallback(client, upstream, monkeypatch):
+    health = HealthRegistry()
+    _route(monkeypatch, health, "lab/err", "lab/ready")
+    response = await client.post(
+        "/v1/chat/completions",
+        json={"model": "auto", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 200
+    assert upstream[1] == ["lab/err", "lab/ready"]
+    assert health.get("local/lab/err").consecutive_failures == 1
+
+
+async def test_null_error_field_stays_success(client, upstream, monkeypatch):
+    health = HealthRegistry()
+    _route(monkeypatch, health, "lab/blank", "lab/ready")
+    response = await client.post(
+        "/v1/chat/completions",
+        json={"model": "auto", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 200
+    assert upstream[1] == ["lab/blank"]
+    assert health.get("local/lab/blank").consecutive_failures == 0

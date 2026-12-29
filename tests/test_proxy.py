@@ -1,7 +1,14 @@
 import pytest
 
 from app.config import ProviderConfig, RouterConfig, RoutingRule
-from app.proxy import ClientError, ProviderError, api_key_for, prepare_payload, tracks_cooldown
+from app.proxy import (
+    MAX_BODY_BYTES,
+    ClientError,
+    ProviderError,
+    api_key_for,
+    prepare_payload,
+    tracks_cooldown,
+)
 
 
 def test_missing_api_key_raises():
@@ -36,6 +43,26 @@ def test_stream_true_is_client_error():
 def test_invalid_body_is_client_error(raw):
     with pytest.raises(ClientError) as caught:
         prepare_payload(raw)
+    assert caught.value.status == 400
+
+
+def test_non_utf8_body_is_client_error():
+    raw = '{"model":"auto","messages":[{"role":"user","content":"a\xe7\xe3o"}]}'.encode("latin-1")
+    with pytest.raises(ClientError) as caught:
+        prepare_payload(raw)
+    assert caught.value.status == 400
+
+
+def test_deeply_nested_json_is_client_error():
+    raw = ('{"a":' * 20000).encode()
+    with pytest.raises(ClientError) as caught:
+        prepare_payload(raw)
+    assert caught.value.status == 400
+
+
+def test_oversized_body_is_client_error():
+    with pytest.raises(ClientError) as caught:
+        prepare_payload(b'{"a":"' + (b"x" * MAX_BODY_BYTES) + b'"}')
     assert caught.value.status == 400
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .classifier import user_prompt
 from .config import load_config
 from .health import HealthRegistry
 from .proxy import ClientError, ProviderError, forward, prepare_payload, tracks_cooldown
@@ -46,11 +47,7 @@ async def chat_completions(request: Request) -> JSONResponse:
         if provider not in config.providers:
             return JSONResponse({"error": "Unknown provider."}, status_code=404)
 
-    prompt = next(
-        (m.get("content", "") for m in reversed(payload.get("messages", []))
-         if m.get("role") == "user"),
-        "",
-    )
+    prompt = user_prompt(payload.get("messages"))
 
     decision = router.resolve(prompt, requested_model)
     if not decision.candidates:

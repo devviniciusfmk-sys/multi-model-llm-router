@@ -4,7 +4,7 @@
 
 One OpenAI-compatible endpoint that picks a model for each request. It guesses the kind of task from the prompt, sends it to the models set for that task, and tries the next one when a call fails.
 
-> **Note:** a small reference build. The default config reaches Claude, GPT, Llama and DeepSeek models through one provider, OpenRouter. You can add other OpenAI-compatible providers in [`config/routers.yaml`](config/routers.yaml).
+> **Note:** a small reference build. The default config lists only free OpenRouter models (each id ends in `:free`), so `model: "auto"` never selects a paid model. You can add other OpenAI-compatible providers in [`config/routers.yaml`](config/routers.yaml).
 
 ## How it works
 
