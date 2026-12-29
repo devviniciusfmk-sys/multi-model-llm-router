@@ -75,6 +75,36 @@ async def test_stream_rejected_before_contacting_provider(client, upstream):
     assert upstream[1] == []
 
 
+async def test_null_stream_reaches_provider(client, upstream):
+    response = await client.post(
+        "/v1/chat/completions",
+        content=b'{"model":"auto","stream":null}',
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 200
+    assert upstream[1] == ["lab/busy", "lab/ready"]
+
+
+@pytest.mark.parametrize("body", [b"{oops", b"[1,2]", b'{"model":"auto","messages":null}'])
+async def test_invalid_body_is_client_error(client, upstream, body):
+    response = await client.post(
+        "/v1/chat/completions",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 400
+    assert upstream[1] == []
+
+
+async def test_invented_models_do_not_grow_health(client):
+    for name in ("local/invented-a", "local/invented-b"):
+        response = await client.post("/v1/chat/completions", json={"model": name})
+        assert response.status_code == 200
+    listed = (await client.get("/health")).json()["providers"]
+    assert "local/invented-a" not in listed
+    assert "local/invented-b" not in listed
+
+
 @pytest.mark.parametrize(("model", "status"), [
     ("missing", 400), ("local/lab/missing", 404), ("local/lab/slow", 504),
 ])

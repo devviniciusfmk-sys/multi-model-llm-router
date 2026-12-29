@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from .config import load_config
 from .health import HealthRegistry
-from .proxy import ProviderError, forward
+from .proxy import ClientError, ProviderError, forward, prepare_payload, tracks_cooldown
 from .router import Router
 
 app = FastAPI(title="multi-model-llm-router", version="0.1.0")
@@ -32,10 +32,11 @@ async def health_check() -> dict:
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request) -> JSONResponse:
-    payload = await request.json()
+    try:
+        payload = prepare_payload(await request.body())
+    except ClientError as exc:
+        return JSONResponse({"error": exc.detail}, status_code=exc.status)
     requested_model = payload.get("model", "auto")
-    if payload.get("stream", False) is not False:
-        return JSONResponse({"error": "Streaming is unsupported. Set stream to false."}, status_code=400)
     if requested_model != "auto":
         if not isinstance(requested_model, str):
             return JSONResponse({"error": "Expected model as provider/model or auto."}, status_code=400)
@@ -63,10 +64,12 @@ async def chat_completions(request: Request) -> JSONResponse:
             continue
         try:
             result = await forward(provider_cfg, model, payload)
-            health.record_success(candidate, result["_meta"]["latency_ms"])
+            if tracks_cooldown(candidate, config):
+                health.record_success(candidate, result["_meta"]["latency_ms"])
             return JSONResponse(result)
         except ProviderError as exc:
-            health.record_failure(candidate)
+            if tracks_cooldown(candidate, config):
+                health.record_failure(candidate)
             last_error = exc
             continue
 

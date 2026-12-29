@@ -43,7 +43,7 @@ curl http://localhost:3000/v1/chat/completions \
 
 ## Status
 
-Cooldown lives in memory. `GET /health` lists observed provider/model pairs under `providers`. Requests with `stream: true` receive HTTP 400 before any upstream call. Omit `stream` or send `false` for a JSON completion. If the final attempt times out, the router returns HTTP 504.
+Cooldown lives in memory and only for models named in the config. `GET /health` lists observed provider/model pairs under `providers`. Requests with `stream: true` receive HTTP 400 before any upstream call. Omit `stream`, send `false`, or send `null` for a JSON completion. A body that is not a JSON object receives HTTP 400. If the final attempt times out, the router returns HTTP 504.
 
 ## Local tests
 
