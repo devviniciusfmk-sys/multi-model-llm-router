@@ -48,10 +48,11 @@ Cooldown lives in memory and only for models named in the config. `GET /health` 
 ### Limits
 
 - A request body can be up to 10 MiB (10,485,760 bytes), enough for a photo sent as base64.
+- A request can hold up to 100,000 lists and objects in total. Brackets inside text, such as pasted code, do not count.
 - Objects and lists can be nested up to 64 levels, in requests and in provider replies.
 - The body must be UTF-8. `NaN`, `Infinity`, numbers too large to represent (such as `1e999`) and unpaired surrogates (such as `\ud800`) are not accepted.
 
-A request outside these limits receives HTTP 400. A provider reply outside them counts as a failed call, so `model: "auto"` tries the next model.
+A request outside these limits receives HTTP 400. Provider replies follow the nesting and value rules, but not the size or count limits. A reply that breaks those rules counts as a failed call, so `model: "auto"` tries the next model.
 
 ## Local tests
 

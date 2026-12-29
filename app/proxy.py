@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 
 import httpx
@@ -29,6 +30,20 @@ class ClientError(Exception):
 # Room for a photo sent as base64, and for nested tool schemas.
 MAX_BODY_BYTES = 10 * 1_048_576
 MAX_JSON_DEPTH = 64
+# Far above real chats and tool schemas. Millions of tiny lists fit in the byte
+# limit and would stall the server while they are parsed.
+MAX_REQUEST_CONTAINERS = 100_000
+
+# A JSON string, closed or not. The possessive repeats never backtrack.
+_JSON_STRING = re.compile(rb'"[^"\\]*+(?:\\.[^"\\]*+)*+"?', re.DOTALL)
+
+
+def _too_many_containers(raw: bytes, limit: int = MAX_REQUEST_CONTAINERS) -> bool:
+    """Count lists and objects without parsing. Brackets inside text do not count."""
+    if raw.count(b"[") + raw.count(b"{") <= limit:
+        return False
+    outside = _JSON_STRING.sub(b"", raw)
+    return outside.count(b"[") + outside.count(b"{") > limit
 
 
 def _nested_too_deep(value: object, limit: int = MAX_JSON_DEPTH) -> bool:
@@ -43,7 +58,7 @@ def _nested_too_deep(value: object, limit: int = MAX_JSON_DEPTH) -> bool:
             continue
         if depth > limit:
             return True
-        pending.extend((child, depth + 1) for child in children)
+        pending.extend((child, depth + 1) for child in children if isinstance(child, dict | list))
     return False
 
 
@@ -71,6 +86,10 @@ def prepare_payload(raw: bytes) -> dict:
     """
     if len(raw) > MAX_BODY_BYTES:
         raise ClientError(f"Request body is too large (limit: {MAX_BODY_BYTES} bytes).")
+    if _too_many_containers(raw):
+        raise ClientError(
+            f"Request JSON has too many lists and objects (limit: {MAX_REQUEST_CONTAINERS})."
+        )
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:

@@ -287,3 +287,45 @@ async def test_nested_tool_schema_is_accepted(client):
         "tools": [{"type": "function", "function": {"name": "f", "parameters": schema}}],
     })
     assert response.status_code == 200
+
+
+def _body_with_containers(total: int) -> bytes:
+    # The body object, the messages list, one message and the "extra" list make four.
+    extra = b",".join([b"[]"] * (total - 4))
+    return (b'{"model":"local/lab/ready","messages":[{"role":"user","content":"hi"}],"extra":['
+            + extra + b"]}")
+
+
+async def _post_raw(client, body: bytes):
+    return await client.post(
+        "/v1/chat/completions", content=body, headers={"content-type": "application/json"}
+    )
+
+
+async def test_request_at_the_container_limit_is_accepted(client):
+    response = await _post_raw(client, _body_with_containers(100_000))
+    assert response.status_code == 200
+
+
+async def test_too_many_containers_is_rejected_before_parsing(client, upstream, monkeypatch):
+    body = _body_with_containers(100_001)
+
+    def no_parsing(*args, **kwargs):
+        raise AssertionError("the body must be refused before it is parsed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("app.proxy.json.loads", no_parsing)
+        response = await _post_raw(client, body)
+    assert response.status_code == 400
+    assert "100000" in response.json()["error"]
+    assert upstream[1] == []
+
+
+async def test_brackets_inside_text_do_not_count(client):
+    code = 'say \\"[{\\" ' + "[{" * 100_000
+    response = await _post_raw(
+        client,
+        ('{"model":"local/lab/ready","messages":[{"role":"user","content":"' + code + '"}]}')
+        .encode(),
+    )
+    assert response.status_code == 200
