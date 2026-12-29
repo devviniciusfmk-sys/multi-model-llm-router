@@ -39,7 +39,7 @@ curl http://localhost:3000/v1/chat/completions \
   -d '{"model": "auto", "messages": [{"role": "user", "content": "Refactor this SQL..."}]}'
 ```
 
-`model: "auto"` triggers routing; an explicit name such as `openrouter/openai/gpt-4o-mini` goes to that model, with no fallback.
+`model: "auto"` triggers routing; an explicit name such as `openrouter/google/gemma-4-31b-it:free` goes to that model, with no fallback.
 
 ## Status
 
