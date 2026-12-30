@@ -1,4 +1,4 @@
-from app.classifier import classify
+from app.classifier import classify, user_prompt
 
 
 def test_code_keywords_route_to_code():
@@ -19,6 +19,13 @@ def test_reasoning_keywords_route_to_reasoning():
 def test_generic_prompt_defaults_to_writing():
     assert classify("hello there") == "writing"
     assert classify("") == "writing"
+
+
+def test_parts_and_non_text_content_stay_text():
+    parts = [{"type": "text", "text": "Refactor this SQL"}, {"type": "image_url", "image_url": {}}]
+    assert classify(user_prompt([{"role": "user", "content": parts}])) == "code"
+    assert user_prompt([{"role": "user", "content": 1}]) == ""
+    assert user_prompt([{"role": "user", "content": True}]) == ""
 
 
 def test_code_beats_reasoning_when_both_present():

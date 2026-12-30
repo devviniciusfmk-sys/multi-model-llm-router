@@ -4,9 +4,10 @@ from __future__ import annotations
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .classifier import user_prompt
 from .config import load_config
 from .health import HealthRegistry
-from .proxy import ProviderError, forward
+from .proxy import ClientError, ProviderError, forward, prepare_payload, tracks_cooldown
 from .router import Router
 
 app = FastAPI(title="multi-model-llm-router", version="0.1.0")
@@ -32,13 +33,27 @@ async def health_check() -> dict:
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request) -> JSONResponse:
-    payload = await request.json()
+    try:
+        payload = prepare_payload(await request.body())
+    except ClientError as exc:
+        return JSONResponse({"error": exc.detail}, status_code=exc.status)
     requested_model = payload.get("model", "auto")
-    prompt = next(
-        (m.get("content", "") for m in reversed(payload.get("messages", []))
-         if m.get("role") == "user"),
-        "",
-    )
+    if requested_model != "auto":
+        if not isinstance(requested_model, str):
+            return JSONResponse({"error": "Expected model as provider/model or auto."}, status_code=400)
+        provider, _, model = requested_model.partition("/")
+        if not provider or not model:
+            return JSONResponse({"error": "Expected model as provider/model or auto."}, status_code=400)
+        if provider not in config.providers:
+            return JSONResponse({"error": "Unknown provider."}, status_code=404)
+
+    if requested_model == "auto" and not payload.get("messages"):
+        return JSONResponse(
+            {"error": "messages is required when model is auto."},
+            status_code=400,
+        )
+
+    prompt = user_prompt(payload.get("messages"))
 
     decision = router.resolve(prompt, requested_model)
     if not decision.candidates:
@@ -52,15 +67,17 @@ async def chat_completions(request: Request) -> JSONResponse:
             continue
         try:
             result = await forward(provider_cfg, model, payload)
-            health.record_success(provider_name, result["_meta"]["latency_ms"])
+            if tracks_cooldown(candidate, config):
+                health.record_success(candidate, result["_meta"]["latency_ms"])
             return JSONResponse(result)
         except ProviderError as exc:
-            health.record_failure(provider_name)
+            if tracks_cooldown(candidate, config):
+                health.record_failure(candidate)
             last_error = exc
             continue
 
     status = last_error.status if last_error else 503
     return JSONResponse(
         {"error": "all candidates failed", "last": str(last_error), "tier": decision.tier},
-        status_code=status if status < 500 else 502,
+        status_code=status if status < 500 or status == 504 else 502,
     )

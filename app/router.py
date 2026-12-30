@@ -25,7 +25,7 @@ class Router:
 
         Explicit model requests pass through untouched (proxy mode).
         "auto" classifies the prompt and orders candidates: available
-        providers first (registry order), cooling-down providers last
+        provider/model pairs first (rule order), cooling-down pairs last
         as desperate fallbacks.
         """
         if requested_model != "auto":
@@ -39,12 +39,11 @@ class Router:
         candidates: list[str] = []
         skipped: list[tuple[str, str]] = []
         for cand in rule.candidates:
-            provider = cand.split("/", 1)[0]
-            if not self.health.get(provider).is_available():
+            if not self.health.get(cand).is_available():
                 skipped.append((cand, "cooldown"))
                 continue
             candidates.append(cand)
 
-        # cooling-down providers still get tried last (better than failing)
+        # cooling-down pairs still get tried last (better than failing)
         candidates.extend(c for c, _ in skipped)
         return RouteDecision(tier=tier, candidates=candidates, skipped=skipped)

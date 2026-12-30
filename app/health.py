@@ -1,4 +1,4 @@
-"""Provider health tracking with cooldown and background probes."""
+"""In-memory cooldown for each provider/model candidate."""
 from __future__ import annotations
 
 import threading
@@ -37,16 +37,16 @@ class HealthRegistry:
         self.cooldown_s = cooldown_s
         self._health: dict[str, ProviderHealth] = {}
 
-    def get(self, provider: str) -> ProviderHealth:
-        if provider not in self._health:
-            self._health[provider] = ProviderHealth(name=provider)
-        return self._health[provider]
+    def get(self, candidate: str) -> ProviderHealth:
+        if candidate not in self._health:
+            self._health[candidate] = ProviderHealth(name=candidate)
+        return self._health[candidate]
 
-    def available_providers(self) -> list[str]:
+    def available_candidates(self) -> list[str]:
         return [n for n, h in self._health.items() if h.is_available()]
 
-    def record_failure(self, provider: str) -> None:
-        self.get(provider).record_failure(self.cooldown_s)
+    def record_failure(self, candidate: str) -> None:
+        self.get(candidate).record_failure(self.cooldown_s)
 
-    def record_success(self, provider: str, latency_ms: float) -> None:
-        self.get(provider).record_success(latency_ms)
+    def record_success(self, candidate: str, latency_ms: float) -> None:
+        self.get(candidate).record_success(latency_ms)
